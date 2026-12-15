@@ -1,10 +1,11 @@
-const CACHE = 'mi-super-v31';
+const CACHE = 'mi-super-v32';
 const PRECACHE = [
   './',
   './index.html',
   './manifest.json',
   './config.js',
   './app.js',
+  './app.js?v=32',
   './icon-192.png?v=27',
   './icon-512.png?v=27',
   './apple-touch-icon.png?v=27'
@@ -42,6 +43,7 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
+  if (url.href === new URL('sw.js?check=version', self.registration.scope).href) return;
   // Never cache live API calls
   if (url.hostname === 'generativelanguage.googleapis.com') return;
   if (url.hostname === 'api.deepseek.com') return;

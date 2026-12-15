@@ -96,5 +96,20 @@ export const fetchReports = async (f = globalThis.fetch) => {
     } catch { return null; }
 };
 
+// Ajustes → «Probar conexión» (v32). Llega al colector; con llave, la valida contra /orquesta sin ligar nada
+// (dir vacío). Devuelve { ok, txt } con un texto listo para la pantalla.
+export const probarConexion = async ({ llave = '', f = globalThis.fetch } = {}) => {
+    try {
+        const res = await f(ORQ_COLECTOR + '/reports?project=' + ORQ_PROYECTO);
+        if (!res.ok) return { ok: false, txt: `El colector respondió ${res.status}.` };
+    } catch { return { ok: false, txt: 'No llego al colector. Revisa que Tailscale esté encendido en este teléfono.' }; }
+    if (!llave) return { ok: true, txt: 'Conectado. Sin llave los mensajes llegan, pero la orquesta los liga en su próxima pasada.' };
+    try {
+        const res = await f(ORQ_COLECTOR + '/orquesta?k=' + encodeURIComponent(llave), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dir: '', code: ORQ_FILA }) });
+        if (res.status === 401 || res.status === 403) return { ok: false, txt: 'Conectado, pero la llave no es válida.' };
+        return { ok: true, txt: 'Conectado y con llave. Cada mensaje queda ligado a la fila de Mi Súper.' };
+    } catch { return { ok: true, txt: 'Conectado. No pude revisar la llave; se prueba al mandar el primer mensaje.' }; }
+};
+
 // Imagen → JPEG chico (lado largo ≤ 1280) en base64 sin prefijo. `loadImg`/`draw` se inyectan en pruebas.
 export const shrinkDims = (w, h, max = 1280) => { const k = Math.min(1, max / Math.max(w, h)); return [Math.round(w * k), Math.round(h * k)]; };

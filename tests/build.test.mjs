@@ -27,5 +27,7 @@ test('sw.js sin marcadores de conflicto y precachea app.js', () => {
 
 test('index.html ya no carga Babel en el navegador', () => {
     assert.doesNotMatch(read('index.html'), /babel/i);
-    assert.match(read('index.html'), /<script src="app\.js"><\/script>/);
+    const version = read('src/app.jsx').match(/const APP_VERSION = '(\d+)'/)[1];
+    assert.ok(read('index.html').includes('<script src="app.js?v=' + version + '"></script>'));
+    assert.ok(read('sw.js').includes("'./app.js?v=" + version + "'"));
 });

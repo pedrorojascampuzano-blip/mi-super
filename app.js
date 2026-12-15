@@ -52,6 +52,9 @@ ${body}`;
     doc.head.appendChild(s);
     return s;
   };
+  var ttQuitar = (doc = document) => {
+    for (const sel of ["#ms-tt-script", "#" + TT_CSS_ID, ".tt-fab", "#tt-qbub", "#tt-qdock", ".tt-panel"]) doc.querySelectorAll(sel).forEach((e) => e.remove());
+  };
 
   // src/orquesta.js
   var ORQ_COLECTOR = "https://anvil.tail8be012.ts.net/ticktack";
@@ -146,6 +149,22 @@ ${body}`;
       return Array.isArray(j.reports) ? j.reports : null;
     } catch {
       return null;
+    }
+  };
+  var probarConexion = async ({ llave = "", f = globalThis.fetch } = {}) => {
+    try {
+      const res = await f(ORQ_COLECTOR + "/reports?project=" + ORQ_PROYECTO);
+      if (!res.ok) return { ok: false, txt: `El colector respondió ${res.status}.` };
+    } catch {
+      return { ok: false, txt: "No llego al colector. Revisa que Tailscale esté encendido en este teléfono." };
+    }
+    if (!llave) return { ok: true, txt: "Conectado. Sin llave los mensajes llegan, pero la orquesta los liga en su próxima pasada." };
+    try {
+      const res = await f(ORQ_COLECTOR + "/orquesta?k=" + encodeURIComponent(llave), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dir: "", code: ORQ_FILA }) });
+      if (res.status === 401 || res.status === 403) return { ok: false, txt: "Conectado, pero la llave no es válida." };
+      return { ok: true, txt: "Conectado y con llave. Cada mensaje queda ligado a la fila de Mi Súper." };
+    } catch {
+      return { ok: true, txt: "Conectado. No pude revisar la llave; se prueba al mandar el primer mensaje." };
     }
   };
   var shrinkDims = (w, h, max = 1280) => {
@@ -370,32 +389,17 @@ ${body}`;
     };
     return /* @__PURE__ */ React.createElement("svg", { className, width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.75", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, i[name]);
   };
-  var APP_VERSION = "31";
+  var APP_VERSION = "32";
   var Sheet = ({ title, onClose, footer, children, z = 50, testid, noX = false }) => /* @__PURE__ */ React.createElement("div", { className: "ms-overlay", style: { zIndex: z }, onClick: (e) => {
     if (e.target === e.currentTarget && onClose) onClose();
   } }, /* @__PURE__ */ React.createElement("div", { className: "ms-sheet", role: "dialog", "aria-modal": "true", "aria-label": typeof title === "string" ? title : void 0, "data-testid": testid }, (title || onClose) && /* @__PURE__ */ React.createElement("div", { className: "ms-sheet-head" }, /* @__PURE__ */ React.createElement("h2", { className: "serif ms-sheet-title min-w-0" }, title), onClose && !noX && /* @__PURE__ */ React.createElement("button", { onClick: onClose, "aria-label": "Cerrar", className: "ms-icon-btn", style: { color: "var(--ink-2)" } }, /* @__PURE__ */ React.createElement(Icon, { name: "X", size: 22 }))), children ? /* @__PURE__ */ React.createElement("div", { className: `ms-sheet-body ${footer ? "" : "no-foot"}`, "data-testid": "sheet-body" }, children) : null, footer && /* @__PURE__ */ React.createElement("div", { className: "ms-sheet-foot" }, footer)));
-  var hardRefresh = async () => {
-    try {
-      if ("serviceWorker" in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        for (const r of regs) await r.unregister();
-      }
-      if (window.caches) {
-        const keys = await caches.keys();
-        for (const k of keys) await caches.delete(k);
-      }
-    } catch (e) {
-      console.error("hardRefresh", e);
-    }
-    location.href = location.pathname + "?cb=" + Date.now();
-  };
   var SuperApp = () => {
     const [key, setKey] = useState(() => localStorage.getItem("gem_key") || "");
     const [dsKey, setDsKey] = useState(() => localStorage.getItem("ds_key") || "");
     const [claudeKey, setClaudeKey] = useState(() => localStorage.getItem("cl_key") || "");
     const [openaiKey, setOpenaiKey] = useState(() => localStorage.getItem("oa_key") || "");
     const [tab, setTab] = useState("shop");
-    const [orqOn] = useState(() => {
+    const [orqOn, setOrqOn] = useState(() => {
       try {
         if (new URLSearchParams(location.search).get("orq") === "1") localStorage.setItem("orq_on", "1");
         return localStorage.getItem("orq_on") === "1";
@@ -410,6 +414,7 @@ ${body}`;
     const [orqBusy, setOrqBusy] = useState(false);
     const [orqMsg, setOrqMsg] = useState("");
     const [orqListening, setOrqListening] = useState(false);
+    const [orqPrueba, setOrqPrueba] = useState(null);
     const orqRecRef = useRef(null);
     const [items, setItems] = useState(() => {
       try {
@@ -543,6 +548,33 @@ ${body}`;
       setRecipeWizard({ title, steps, step: 0 });
     };
     const [googleUser, setGoogleUser] = useState(null);
+    const [versionStatus, setVersionStatus] = useState("");
+    const checkVersion = async () => {
+      setVersionStatus("Buscando…");
+      try {
+        const response = await fetch("sw.js?check=version", { cache: "no-store", signal: AbortSignal.timeout(12e3) });
+        if (!response.ok) throw new Error();
+        const version = (await response.text()).match(/mi-super-v(\d+)/)?.[1];
+        if (!version) throw new Error();
+        if (Number(version) <= Number(APP_VERSION)) {
+          setVersionStatus("Ya tienes la última versión.");
+          return;
+        }
+        setVersionStatus("Actualizando…");
+        const registration = await navigator.serviceWorker?.getRegistration();
+        if (registration) {
+          await registration.update();
+          if (registration.waiting) registration.waiting.postMessage({ type: "SKIP_WAITING" });
+          if (registration.installing || registration.waiting) {
+            setVersionStatus("Versión " + version + " disponible. Si no se abre, vuelve a intentarlo.");
+            return;
+          }
+        }
+        window.location.reload();
+      } catch {
+        setVersionStatus("No se pudo comprobar la versión. Revisa tu conexión e inténtalo de nuevo.");
+      }
+    };
     const [updateReady, setUpdateReady] = useState(false);
     useEffect(() => {
       const onUpdate = () => setUpdateReady(true);
@@ -2074,8 +2106,18 @@ Reglas:
       if (modal === "orquesta" && orqSinVer) orqGuardar((prev) => prev.map((m) => m.estado === "atendido" ? { ...m, visto: true } : m));
     }, [modal, orqSinVer]);
     useEffect(() => {
+      try {
+        if (orqOn) localStorage.setItem("orq_on", "1");
+        else localStorage.removeItem("orq_on");
+      } catch {
+      }
       if (orqOn) ttCargar();
+      else ttQuitar();
     }, [orqOn]);
+    const orqProbar = async () => {
+      setOrqPrueba("probando");
+      setOrqPrueba(await probarConexion({ llave: orqLlave }));
+    };
     useEffect(() => {
       document.body.classList.toggle("ms-sheet-open", !!(modal || addOpen));
     }, [modal, addOpen]);
@@ -2248,7 +2290,7 @@ Reglas:
       } }, /* @__PURE__ */ React.createElement(Icon, { name: "Download" }), " Exportar CSV"), /* @__PURE__ */ React.createElement("label", { className: "cursor-pointer" }, /* @__PURE__ */ React.createElement(Icon, { name: "Upload" }), " Importar CSV", /* @__PURE__ */ React.createElement("input", { type: "file", accept: ".csv", onChange: (e) => {
         setModal(null);
         handleImportCSV(e);
-      }, className: "hidden" }))), /* @__PURE__ */ React.createElement("button", { className: "ms-menu-item", onClick: () => setModal("settings") }, /* @__PURE__ */ React.createElement(Icon, { name: "Settings" }), " Ajustes"), /* @__PURE__ */ React.createElement("button", { className: "ms-menu-foot", onClick: hardRefresh }, "Versión ", APP_VERSION, " · refrescar")),
+      }, className: "hidden" }))), /* @__PURE__ */ React.createElement("button", { className: "ms-menu-item", onClick: () => setModal("settings") }, /* @__PURE__ */ React.createElement(Icon, { name: "Settings" }), " Ajustes"), /* @__PURE__ */ React.createElement("div", { className: "ms-menu-foot" }, /* @__PURE__ */ React.createElement("span", null, "Versión ", APP_VERSION), /* @__PURE__ */ React.createElement("button", { type: "button", className: "ms-btn ms-btn-secondary", disabled: versionStatus === "Buscando…" || versionStatus === "Actualizando…", onClick: checkVersion }, "Buscar actualizaciones"), /* @__PURE__ */ React.createElement("span", { role: "status" }, versionStatus))),
       modal === "filters" && /* @__PURE__ */ React.createElement("div", { className: "space-y-4" }, tab === "shop" && /* @__PURE__ */ React.createElement("section", null, /* @__PURE__ */ React.createElement("p", { className: "ms-sh" }, "Tienda"), /* @__PURE__ */ React.createElement("div", { className: "ms-opts" }, ["Todos", ...savedTags.filter((x) => x !== "General")].map((t) => opt(filter === t, () => setFilter(t), t)))), tab === "inv" && /* @__PURE__ */ React.createElement("section", null, /* @__PURE__ */ React.createElement("p", { className: "ms-sh" }, "Mostrar"), /* @__PURE__ */ React.createElement("div", { className: "ms-opts" }, [["Todos", "Todo"], ["MariKondo", "Mari Kondo"], ["Agotados", "Agotados"], ...categories.map((c) => [c, c])].map(([v, l]) => opt(invFilter === v, () => setInvFilter(v), l)))), /* @__PURE__ */ React.createElement("section", null, /* @__PURE__ */ React.createElement("p", { className: "ms-sh" }, "Ordenar"), /* @__PURE__ */ React.createElement("div", { className: "ms-opts" }, [["name", "A-Z"], ["recent", "Recientes"], ["expiry", "Caducidad"], ["price", "Precio"]].map(([v, l]) => opt(sortBy === v, () => setSortBy(v), l)))), /* @__PURE__ */ React.createElement("section", null, /* @__PURE__ */ React.createElement("p", { className: "ms-sh" }, "Agrupar"), /* @__PURE__ */ React.createElement("div", { className: "ms-opts" }, opt(!groupByPlace, () => setGroupByPlace(false), "No"), opt(groupByPlace, () => setGroupByPlace(true), tab === "shop" ? "Por categoría" : "Por lugar")))),
       modal === "orquesta" && /* @__PURE__ */ React.createElement("div", { className: "space-y-4", "data-testid": "orq-body" }, /* @__PURE__ */ React.createElement("label", { className: "ms-field" }, /* @__PURE__ */ React.createElement("span", { className: "ms-label" }, "Cuéntale qué necesitas, qué falla o qué quieres cambiar."), /* @__PURE__ */ React.createElement("textarea", { value: orqTexto, onChange: (e) => setOrqTexto(e.target.value.slice(0, ORQ_MAX_TEXTO)), className: "ms-input", rows: "4", "data-testid": "orq-text", placeholder: "Por ejemplo: el botón de compartir no funciona." })), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 gap-2" }, /* @__PURE__ */ React.createElement("button", { type: "button", onClick: orqHablar, className: `ms-btn ms-btn-secondary ${orqListening ? "mic-active" : ""}` }, orqListening ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Icon, { name: "Stop", size: 18 }), " Parar") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Icon, { name: "Mic", size: 18 }), " Hablar")), /* @__PURE__ */ React.createElement("label", { className: `ms-btn ms-btn-secondary cursor-pointer ${orqShots.length >= ORQ_MAX_FOTOS ? "opacity-50" : ""}` }, /* @__PURE__ */ React.createElement(Icon, { name: "Camera", size: 18 }), " Foto", /* @__PURE__ */ React.createElement("input", { type: "file", accept: "image/*", multiple: true, className: "hidden", "data-testid": "orq-file", disabled: orqShots.length >= ORQ_MAX_FOTOS, onChange: (e) => {
         if (e.target.files?.length) orqFotos(e.target.files);
@@ -2294,12 +2336,18 @@ ${location.origin}${location.pathname}`;
         setObNick("");
         setOnboarded(false);
         setModal(null);
-      }, className: "ms-btn ms-btn-secondary" }, "Unirme"))), /* @__PURE__ */ React.createElement("section", { className: cloudConfigured ? "ms-section" : "" }, /* @__PURE__ */ React.createElement("p", { className: "ms-h" }, "Inteligencia artificial"), /* @__PURE__ */ React.createElement("p", { className: "ms-hint", style: { marginTop: 0 } }, "Las llaves se guardan en este teléfono y solo se mandan al proveedor cuando usas voz, tickets o chef. La app usa la mejor disponible para cada tarea.")), orqOn && /* @__PURE__ */ React.createElement("section", { className: "ms-section" }, /* @__PURE__ */ React.createElement("p", { className: "ms-h" }, "Orquesta"), /* @__PURE__ */ React.createElement("label", { className: "ms-field" }, /* @__PURE__ */ React.createElement("span", { className: "ms-label", style: { color: "var(--ink)", fontSize: 15 } }, "Llave de TickTrack (opcional)"), /* @__PURE__ */ React.createElement("input", { value: orqLlave, onChange: (e) => setOrqLlave(e.target.value.trim()), className: "ms-input", style: { fontSize: 14 }, placeholder: "Sin llave el mensaje igual llega", autoCapitalize: "off", autoCorrect: "off", spellCheck: "false", "data-testid": "orq-llave" }), /* @__PURE__ */ React.createElement("span", { className: "ms-hint", style: { display: "block" } }, "Con la llave, cada mensaje queda ligado a la fila de Mi Súper en Faro. Se guarda solo en este teléfono."))), [
+      }, className: "ms-btn ms-btn-secondary" }, "Unirme"))), /* @__PURE__ */ React.createElement("section", { className: cloudConfigured ? "ms-section" : "" }, /* @__PURE__ */ React.createElement("p", { className: "ms-h" }, "Inteligencia artificial"), /* @__PURE__ */ React.createElement("p", { className: "ms-hint", style: { marginTop: 0 } }, "Las llaves se guardan en este teléfono y solo se mandan al proveedor cuando usas voz, tickets o chef. La app usa la mejor disponible para cada tarea.")), [
         ["Google Gemini", "Gratis.", "https://aistudio.google.com/apikey", "aistudio.google.com", key, setKey, "AIza…"],
         ["Anthropic Claude", "De pago, modelo Haiku.", "https://console.anthropic.com/settings/keys", "console.anthropic.com", claudeKey, setClaudeKey, "sk-ant-…"],
         ["OpenAI", "De pago, gpt-4o-mini.", "https://platform.openai.com/api-keys", "platform.openai.com", openaiKey, setOpenaiKey, "sk-…"],
         ["DeepSeek", "El más barato para texto, sin visión.", "https://platform.deepseek.com/api_keys", "platform.deepseek.com", dsKey, setDsKey, "sk-…"]
-      ].map(([label, note, href, host, val, set, ph]) => /* @__PURE__ */ React.createElement("label", { key: label, className: "ms-field" }, /* @__PURE__ */ React.createElement("span", { className: "ms-label", style: { color: "var(--ink)", fontSize: 15 } }, label), /* @__PURE__ */ React.createElement("input", { value: val, onChange: (e) => set(e.target.value), className: "ms-input", style: { fontSize: 14 }, placeholder: ph, autoCapitalize: "off", autoCorrect: "off", spellCheck: "false" }), /* @__PURE__ */ React.createElement("span", { className: "ms-hint", style: { display: "block" } }, note, " ", /* @__PURE__ */ React.createElement("a", { href, target: "_blank", rel: "noopener", className: "underline" }, host))))),
+      ].map(([label, note, href, host, val, set, ph]) => /* @__PURE__ */ React.createElement("label", { key: label, className: "ms-field" }, /* @__PURE__ */ React.createElement("span", { className: "ms-label", style: { color: "var(--ink)", fontSize: 15 } }, label), /* @__PURE__ */ React.createElement("input", { value: val, onChange: (e) => set(e.target.value), className: "ms-input", style: { fontSize: 14 }, placeholder: ph, autoCapitalize: "off", autoCorrect: "off", spellCheck: "false" }), /* @__PURE__ */ React.createElement("span", { className: "ms-hint", style: { display: "block" } }, note, " ", /* @__PURE__ */ React.createElement("a", { href, target: "_blank", rel: "noopener", className: "underline" }, host)))), /* @__PURE__ */ React.createElement("section", { className: "ms-section", "data-testid": "orq-settings" }, /* @__PURE__ */ React.createElement("p", { className: "ms-h" }, "Orquesta"), /* @__PURE__ */ React.createElement("label", { className: "flex items-center justify-between gap-3", style: { minHeight: 44 } }, /* @__PURE__ */ React.createElement("span", { className: "ms-label", style: { color: "var(--ink)", fontSize: 15, margin: 0 } }, "Conectar este teléfono"), /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: orqOn, onChange: (e) => {
+        setOrqOn(e.target.checked);
+        setOrqPrueba(null);
+      }, "data-testid": "orq-toggle", style: { width: 22, height: 22, accentColor: "var(--ink)" } })), /* @__PURE__ */ React.createElement("p", { className: "ms-hint", style: { marginTop: 4 } }, "Agrega «Escribirle a la orquesta» en Más y el botón de TickTrack arriba a la derecha. Hace falta Tailscale encendido en el teléfono."), orqOn && /* @__PURE__ */ React.createElement("div", { className: "space-y-3", style: { marginTop: 16 } }, /* @__PURE__ */ React.createElement("label", { className: "ms-field" }, /* @__PURE__ */ React.createElement("span", { className: "ms-label", style: { color: "var(--ink)", fontSize: 15 } }, "Llave de TickTrack (opcional)"), /* @__PURE__ */ React.createElement("input", { value: orqLlave, onChange: (e) => {
+        setOrqLlave(e.target.value.trim());
+        setOrqPrueba(null);
+      }, className: "ms-input", style: { fontSize: 14 }, placeholder: "Sin llave el mensaje igual llega", autoCapitalize: "off", autoCorrect: "off", spellCheck: "false", "data-testid": "orq-key" }), /* @__PURE__ */ React.createElement("span", { className: "ms-hint", style: { display: "block" } }, "Con la llave, cada mensaje queda ligado a la fila de Mi Súper en Faro. Se guarda solo en este teléfono.")), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: orqProbar, disabled: orqPrueba === "probando", className: "ms-btn ms-btn-secondary", "data-testid": "orq-test" }, orqPrueba === "probando" ? "Probando…" : "Probar conexión"), orqPrueba && orqPrueba !== "probando" && /* @__PURE__ */ React.createElement("p", { className: "ms-hint", role: "status", "data-testid": "orq-test-status", style: { color: orqPrueba.ok ? "var(--ink)" : void 0 } }, orqPrueba.txt)))),
       (modal === "dictate" || modal === "chef" || modal === "ticket") && /* @__PURE__ */ React.createElement("div", { className: "space-y-4" }, modal === "dictate" && /* @__PURE__ */ React.createElement("label", { className: "ms-field" }, /* @__PURE__ */ React.createElement("span", { className: "ms-label" }, "Dicta o escribe, por ejemplo: “compré leche, falta huevo”."), /* @__PURE__ */ React.createElement("textarea", { value: prompt, onChange: (e) => setPrompt(e.target.value), className: "ms-input", rows: "3" })), loading && /* @__PURE__ */ React.createElement("p", { style: { color: "var(--ink-2)" }, className: "animate-pulse" }, "Pensando…"), !loading && result && /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "ms-prose" }, result), /* @__PURE__ */ React.createElement("div", { className: "flex gap-5 mt-3" }, modal === "chef" && window.__lastChefRecipe && /* @__PURE__ */ React.createElement("button", { onClick: () => {
         openRecipeWizard(window.__lastChefRecipe.title, window.__lastChefRecipe.steps);
         setModal(null);

@@ -24,10 +24,13 @@ export const compile = () => esbuild.build({
     banner: { js: '// GENERADO por scripts/build.mjs desde src/app.jsx. No editar a mano.' },
 }).then((r) => r.outputFiles[0].text);
 
-export const swWithVersion = (sw) => sw.replace(/const CACHE = 'mi-super-v\d+';/, `const CACHE = 'mi-super-v${version}';`);
+const scriptVersion = text => text.replace(/app\.js\?v=\d+/g, 'app.js?v=' + version);
+export const swWithVersion = (sw) => scriptVersion(sw).replace(/const CACHE = 'mi-super-v\d+';/, `const CACHE = 'mi-super-v${version}';`);
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
     fs.writeFileSync(path.join(ROOT, 'app.js'), await compile());
+    const htmlPath = path.join(ROOT, 'index.html');
+    fs.writeFileSync(htmlPath, scriptVersion(fs.readFileSync(htmlPath, 'utf8')));
     const swPath = path.join(ROOT, 'sw.js');
     fs.writeFileSync(swPath, swWithVersion(fs.readFileSync(swPath, 'utf8')));
     console.log(`app.js listo · v${version}`);

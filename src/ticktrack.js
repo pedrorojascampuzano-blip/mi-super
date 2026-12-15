@@ -29,3 +29,8 @@ export const ttCargar = (doc = document) => {
     doc.head.appendChild(s);
     return s;
 };
+
+// Apagar desde Ajustes (v32): quita el script, el estilo y lo que el widget puso en la página.
+export const ttQuitar = (doc = document) => {
+    for (const sel of ['#ms-tt-script', '#' + TT_CSS_ID, '.tt-fab', '#tt-qbub', '#tt-qdock', '.tt-panel']) doc.querySelectorAll(sel).forEach((e) => e.remove());
+};

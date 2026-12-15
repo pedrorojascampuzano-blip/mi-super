@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, startServer, launch, openApp, audit, IPHONE } from './helpers.mjs';
-import { reportBody, estadoDe, mergeEstados, sendMsg, fetchReports, canSend, shrinkDims, loadMsgs, saveMsgs, ORQ_COLECTOR, ORQ_FILA } from '../src/orquesta.js';
+import { reportBody, estadoDe, mergeEstados, sendMsg, fetchReports, canSend, shrinkDims, loadMsgs, saveMsgs, probarConexion, ORQ_COLECTOR, ORQ_FILA } from '../src/orquesta.js';
 
 const items = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/items.json'), 'utf8'));
 let server, browser;
@@ -74,6 +74,17 @@ test('saveMsgs/loadMsgs: ida y vuelta; si no cabe, guarda sin fotos', () => {
     assert.deepEqual(shrinkDims(4000, 3000), [1280, 960]); assert.deepEqual(shrinkDims(800, 600), [800, 600]);
 });
 
+test('probarConexion: sin red, sin llave, llave mala y llave buena (dir vacío, no liga nada)', async () => {
+    assert.match((await probarConexion({ f: fakeFetch({}) })).txt, /Tailscale/);
+    const sin = await probarConexion({ f: fakeFetch({ '/reports': [200, { reports: [] }] }) });
+    assert.equal(sin.ok, true); assert.match(sin.txt, /Sin llave/);
+    const mala = await probarConexion({ llave: 'X', f: fakeFetch({ '/orquesta': [403, { ok: false }], '/reports': [200, { reports: [] }] }) });
+    assert.equal(mala.ok, false); assert.match(mala.txt, /llave no es válida/);
+    const log = [];
+    const buena = await probarConexion({ llave: 'K', f: fakeFetch({ '/orquesta': [200, { ok: false, error: 'reporte no encontrado' }], '/reports': [200, { reports: [] }] }, log) });
+    assert.equal(buena.ok, true); assert.match(buena.txt, /con llave/); assert.equal(log[1].body.dir, '');
+});
+
 // ---- La hoja en el teléfono ----
 const abrirOrq = async (page) => {
     await page.click('[aria-label="Más"]');
@@ -82,11 +93,35 @@ const abrirOrq = async (page) => {
     await page.waitForSelector('[data-testid="orq-body"]');
 };
 
-test('sin ?orq=1 la opción no existe (los demás del grupo no la ven)', async () => {
+test('sin conectar (ni ?orq=1) la opción no existe en Más', async () => {
     const { page } = await openApp(browser, server.url, { items });
     await page.click('[aria-label="Más"]');
     await page.waitForSelector('.ms-menu');
     assert.equal(await page.$('[data-testid="orq-menu"]'), null);
+    await page.close();
+});
+
+test('Ajustes → Orquesta: conectar prende la opción en Más; desconectar la quita', async () => {
+    const { page, errors } = await openApp(browser, server.url, { items, mock: { 'ticktack/reports': { reports: [] } } });
+    await page.evaluate(() => __ms.setModal('settings'));
+    await page.waitForSelector('[data-testid="orq-toggle"]');
+    assert.equal(await page.$('[data-testid="orq-key"]'), null);
+    await page.click('[data-testid="orq-toggle"]');
+    await page.waitForSelector('[data-testid="orq-key"]');
+    assert.equal(await page.evaluate(() => localStorage.getItem('orq_on')), '1');
+    await page.click('[data-testid="orq-test"]');
+    await page.waitForFunction(() => /Conectado/.test(document.querySelector('[data-testid="orq-test-status"]')?.textContent || ''));
+    await page.evaluate(() => __ms.setModal('more'));
+    await page.waitForSelector('[data-testid="orq-menu"]');
+    await page.evaluate(() => __ms.setModal('settings'));
+    await page.waitForSelector('[data-testid="orq-toggle"]');
+    await page.click('[data-testid="orq-toggle"]');
+    assert.equal(await page.evaluate(() => localStorage.getItem('orq_on')), null);
+    assert.equal(await page.evaluate(() => !!document.getElementById('ms-tt-script')), false);
+    await page.evaluate(() => __ms.setModal('more'));
+    await page.waitForSelector('.ms-menu');
+    assert.equal(await page.$('[data-testid="orq-menu"]'), null);
+    assert.deepEqual(errors.filter((e) => !/Failed to load resource|net::ERR/.test(e)), []);
     await page.close();
 });
 

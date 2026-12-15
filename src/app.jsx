@@ -1,6 +1,6 @@
 import { listShareText } from './lib.js';
-import { ttCargar } from './ticktrack.js';
-import { ORQ_MAX_FOTOS, ORQ_MAX_TEXTO, ESTADO_TXT, canSend, sendMsg, fetchReports, mergeEstados, loadMsgs, saveMsgs, newPending, shrinkDims } from './orquesta.js';
+import { ttCargar, ttQuitar } from './ticktrack.js';
+import { ORQ_MAX_FOTOS, ORQ_MAX_TEXTO, ESTADO_TXT, canSend, sendMsg, fetchReports, mergeEstados, loadMsgs, saveMsgs, newPending, shrinkDims, probarConexion } from './orquesta.js';
 import { TK_MAX_FOTOS, ticketPath, newCompraId, newTicket, addFoto, guardarPend, listarPend, borrarPend, b64ToBlob } from './tickets.js';
 import { appendPurchases, purchaseEntry, computeRendimientos, lastInfo, fmtDay, fmtMonth, fmtMoney, fmtLeft } from './rendimientos.js';
 
@@ -47,7 +47,7 @@ const Icon = ({ name, size = 20, className = "" }) => {
 // Aparece visible en el header con un botón "↻ refrescar" que limpia
 // el cache del SW y recarga, para que Pedro pueda forzar update sin
 // tener que matar la PWA manualmente.
-const APP_VERSION = '31';
+const APP_VERSION = '32';
 
 // Hoja inferior única para todos los modales: cabecera fija, cuerpo con scroll propio y pie fijo.
 // Vive dentro de #root, que sigue al visualViewport, así que el teclado nunca tapa el pie.
@@ -66,29 +66,14 @@ const Sheet = ({ title, onClose, footer, children, z = 50, testid, noX = false }
     </div>
 );
 
-const hardRefresh = async () => {
-    try {
-        if ('serviceWorker' in navigator) {
-            const regs = await navigator.serviceWorker.getRegistrations();
-            for (const r of regs) await r.unregister();
-        }
-        if (window.caches) {
-            const keys = await caches.keys();
-            for (const k of keys) await caches.delete(k);
-        }
-    } catch (e) { console.error('hardRefresh', e); }
-    // Bypass cache reload
-    location.href = location.pathname + '?cb=' + Date.now();
-};
-
 const SuperApp = () => {
     const [key, setKey] = useState(()=>localStorage.getItem('gem_key')||'');
     const [dsKey, setDsKey] = useState(()=>localStorage.getItem('ds_key')||'');
     const [claudeKey, setClaudeKey] = useState(()=>localStorage.getItem('cl_key')||'');
     const [openaiKey, setOpenaiKey] = useState(()=>localStorage.getItem('oa_key')||'');
     const [tab, setTab] = useState('shop'); 
-    // Escribirle a la orquesta (v29). Se activa una vez en este teléfono con ?orq=1; no aparece para los demás del grupo.
-    const [orqOn] = useState(() => { try { if (new URLSearchParams(location.search).get('orq') === '1') localStorage.setItem('orq_on', '1'); return localStorage.getItem('orq_on') === '1'; } catch { return false; } });
+    // Escribirle a la orquesta (v29). Se activa en Ajustes → Orquesta (v32) o una vez con ?orq=1; vive solo en este teléfono.
+    const [orqOn, setOrqOn] = useState(() => { try { if (new URLSearchParams(location.search).get('orq') === '1') localStorage.setItem('orq_on', '1'); return localStorage.getItem('orq_on') === '1'; } catch { return false; } });
     const [orqLlave, setOrqLlave] = useState(() => localStorage.getItem('orq_key') || '');
     const [orqMsgs, setOrqMsgs] = useState(() => loadMsgs());
     const [orqTexto, setOrqTexto] = useState('');
@@ -96,6 +81,7 @@ const SuperApp = () => {
     const [orqBusy, setOrqBusy] = useState(false);
     const [orqMsg, setOrqMsg] = useState('');
     const [orqListening, setOrqListening] = useState(false);
+    const [orqPrueba, setOrqPrueba] = useState(null);   // null | 'probando' | { ok, txt }
     const orqRecRef = useRef(null);
     const [items, setItems] = useState(() => { try { return JSON.parse(localStorage.getItem('data_v4')) || []; } catch { return []; } });
     const [savedTags, setSavedTags] = useState(() => { try { return JSON.parse(localStorage.getItem('saved_tags')) || ['General', 'Costco', 'Super', 'Mercado', 'Oxxo']; } catch { return ['General', 'Costco', 'Super', 'Mercado', 'Oxxo']; } });
@@ -200,6 +186,34 @@ const SuperApp = () => {
         setRecipeWizard({ title, steps, step: 0 });
     };
     const [googleUser, setGoogleUser] = useState(null);
+    const [versionStatus, setVersionStatus] = useState('');
+    const checkVersion = async () => {
+        setVersionStatus('Buscando…');
+        try {
+            const response = await fetch('sw.js?check=version', { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+            if (!response.ok) throw new Error();
+            const version = (await response.text()).match(/mi-super-v(\d+)/)?.[1];
+            if (!version) throw new Error();
+            if (Number(version) <= Number(APP_VERSION)) {
+                setVersionStatus('Ya tienes la última versión.');
+                return;
+            }
+            setVersionStatus('Actualizando…');
+            const registration = await navigator.serviceWorker?.getRegistration();
+            if (registration) {
+                await registration.update();
+                if (registration.waiting) registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+                if (registration.installing || registration.waiting) {
+                    // controllerchange recarga la página cuando la instalación termina.
+                    setVersionStatus('Versión ' + version + ' disponible. Si no se abre, vuelve a intentarlo.');
+                    return;
+                }
+            }
+            window.location.reload();
+        } catch {
+            setVersionStatus('No se pudo comprobar la versión. Revisa tu conexión e inténtalo de nuevo.');
+        }
+    };
     const [updateReady, setUpdateReady] = useState(false);
 
     useEffect(() => {
@@ -1477,7 +1491,14 @@ Reglas:
     }, [modal, orqSinVer]);
 
     // TickTrack (v30): el botón flotante se carga una vez en el teléfono de Pedro; se oculta mientras hay una hoja abierta.
-    useEffect(() => { if (orqOn) ttCargar(); }, [orqOn]);
+    useEffect(() => {
+        try { if (orqOn) localStorage.setItem('orq_on', '1'); else localStorage.removeItem('orq_on'); } catch { /* sin almacenamiento */ }
+        if (orqOn) ttCargar(); else ttQuitar();
+    }, [orqOn]);
+    const orqProbar = async () => {
+        setOrqPrueba('probando');
+        setOrqPrueba(await probarConexion({ llave: orqLlave }));
+    };
     useEffect(() => { document.body.classList.toggle('ms-sheet-open', !!(modal || addOpen)); }, [modal, addOpen]);
 
     // Solo para pruebas automatizadas (tests/): permite abrir cada vista sin depender de clases CSS.
@@ -2046,7 +2067,11 @@ Reglas:
                                     <label className="cursor-pointer"><Icon name="Upload"/> Importar CSV<input type="file" accept=".csv" onChange={(e)=>{ setModal(null); handleImportCSV(e); }} className="hidden"/></label>
                                 </div>
                                 <button className="ms-menu-item" onClick={()=>setModal('settings')}><Icon name="Settings"/> Ajustes</button>
-                                <button className="ms-menu-foot" onClick={hardRefresh}>Versión {APP_VERSION} · refrescar</button>
+                                <div className="ms-menu-foot">
+                                    <span>Versión {APP_VERSION}</span>
+                                    <button type="button" className="ms-btn ms-btn-secondary" disabled={versionStatus==='Buscando…' || versionStatus==='Actualizando…'} onClick={checkVersion}>Buscar actualizaciones</button>
+                                    <span role="status">{versionStatus}</span>
+                                </div>
                             </div>
                         )}
 
@@ -2145,16 +2170,6 @@ Reglas:
                                     <p className="ms-h">Inteligencia artificial</p>
                                     <p className="ms-hint" style={{marginTop:0}}>Las llaves se guardan en este teléfono y solo se mandan al proveedor cuando usas voz, tickets o chef. La app usa la mejor disponible para cada tarea.</p>
                                 </section>
-                                {orqOn && (
-                                    <section className="ms-section">
-                                        <p className="ms-h">Orquesta</p>
-                                        <label className="ms-field">
-                                            <span className="ms-label" style={{color:'var(--ink)', fontSize:15}}>Llave de TickTrack (opcional)</span>
-                                            <input value={orqLlave} onChange={e=>setOrqLlave(e.target.value.trim())} className="ms-input" style={{fontSize:14}} placeholder="Sin llave el mensaje igual llega" autoCapitalize="off" autoCorrect="off" spellCheck="false" data-testid="orq-llave"/>
-                                            <span className="ms-hint" style={{display:'block'}}>Con la llave, cada mensaje queda ligado a la fila de Mi Súper en Faro. Se guarda solo en este teléfono.</span>
-                                        </label>
-                                    </section>
-                                )}
                                 {[
                                     ['Google Gemini', 'Gratis.', 'https://aistudio.google.com/apikey', 'aistudio.google.com', key, setKey, 'AIza…'],
                                     ['Anthropic Claude', 'De pago, modelo Haiku.', 'https://console.anthropic.com/settings/keys', 'console.anthropic.com', claudeKey, setClaudeKey, 'sk-ant-…'],
@@ -2167,6 +2182,25 @@ Reglas:
                                         <span className="ms-hint" style={{display:'block'}}>{note} <a href={href} target="_blank" rel="noopener" className="underline">{host}</a></span>
                                     </label>
                                 ))}
+                                <section className="ms-section" data-testid="orq-settings">
+                                    <p className="ms-h">Orquesta</p>
+                                    <label className="flex items-center justify-between gap-3" style={{minHeight:44}}>
+                                        <span className="ms-label" style={{color:'var(--ink)', fontSize:15, margin:0}}>Conectar este teléfono</span>
+                                        <input type="checkbox" checked={orqOn} onChange={e=>{ setOrqOn(e.target.checked); setOrqPrueba(null); }} data-testid="orq-toggle" style={{width:22,height:22,accentColor:'var(--ink)'}}/>
+                                    </label>
+                                    <p className="ms-hint" style={{marginTop:4}}>Agrega «Escribirle a la orquesta» en Más y el botón de TickTrack arriba a la derecha. Hace falta Tailscale encendido en el teléfono.</p>
+                                    {orqOn && (
+                                        <div className="space-y-3" style={{marginTop:16}}>
+                                            <label className="ms-field">
+                                                <span className="ms-label" style={{color:'var(--ink)', fontSize:15}}>Llave de TickTrack (opcional)</span>
+                                                <input value={orqLlave} onChange={e=>{ setOrqLlave(e.target.value.trim()); setOrqPrueba(null); }} className="ms-input" style={{fontSize:14}} placeholder="Sin llave el mensaje igual llega" autoCapitalize="off" autoCorrect="off" spellCheck="false" data-testid="orq-key"/>
+                                                <span className="ms-hint" style={{display:'block'}}>Con la llave, cada mensaje queda ligado a la fila de Mi Súper en Faro. Se guarda solo en este teléfono.</span>
+                                            </label>
+                                            <button type="button" onClick={orqProbar} disabled={orqPrueba === 'probando'} className="ms-btn ms-btn-secondary" data-testid="orq-test">{orqPrueba === 'probando' ? 'Probando…' : 'Probar conexión'}</button>
+                                            {orqPrueba && orqPrueba !== 'probando' && <p className="ms-hint" role="status" data-testid="orq-test-status" style={{color: orqPrueba.ok ? 'var(--ink)' : undefined}}>{orqPrueba.txt}</p>}
+                                        </div>
+                                    )}
+                                </section>
                             </div>
                         )}
 
