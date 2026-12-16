@@ -1,11 +1,11 @@
-const CACHE = 'mi-super-v32';
+const CACHE = 'mi-super-v33';
 const PRECACHE = [
   './',
   './index.html',
   './manifest.json',
   './config.js',
   './app.js',
-  './app.js?v=32',
+  './app.js?v=33',
   './icon-192.png?v=27',
   './icon-512.png?v=27',
   './apple-touch-icon.png?v=27'

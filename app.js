@@ -171,6 +171,22 @@ ${body}`;
     const k = Math.min(1, max / Math.max(w, h));
     return [Math.round(w * k), Math.round(h * k)];
   };
+  var ORQ_IA = "https://mac-mini.tail8be012.ts.net/misuper-ia/ia";
+  var pedirIA = async ({ prompt, image = null, json = false, f = globalThis.fetch }) => {
+    let res;
+    try {
+      res = await f(ORQ_IA, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, json, image: image ? { mime: image.mime || "image/jpeg", data: image.data } : null }) });
+    } catch {
+      throw new Error("No llego a la orquesta. Revisa que Tailscale esté encendido en este teléfono.");
+    }
+    let j = null;
+    try {
+      j = await res.json();
+    } catch {
+    }
+    if (!res.ok || !j || !j.ok) throw new Error(j && j.error || `La orquesta respondió ${res.status}.`);
+    return String(j.text || "");
+  };
 
   // src/tickets.js
   var TK_MAX_FOTOS = 6;
@@ -389,7 +405,7 @@ ${body}`;
     };
     return /* @__PURE__ */ React.createElement("svg", { className, width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.75", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, i[name]);
   };
-  var APP_VERSION = "32";
+  var APP_VERSION = "33";
   var Sheet = ({ title, onClose, footer, children, z = 50, testid, noX = false }) => /* @__PURE__ */ React.createElement("div", { className: "ms-overlay", style: { zIndex: z }, onClick: (e) => {
     if (e.target === e.currentTarget && onClose) onClose();
   } }, /* @__PURE__ */ React.createElement("div", { className: "ms-sheet", role: "dialog", "aria-modal": "true", "aria-label": typeof title === "string" ? title : void 0, "data-testid": testid }, (title || onClose) && /* @__PURE__ */ React.createElement("div", { className: "ms-sheet-head" }, /* @__PURE__ */ React.createElement("h2", { className: "serif ms-sheet-title min-w-0" }, title), onClose && !noX && /* @__PURE__ */ React.createElement("button", { onClick: onClose, "aria-label": "Cerrar", className: "ms-icon-btn", style: { color: "var(--ink-2)" } }, /* @__PURE__ */ React.createElement(Icon, { name: "X", size: 22 }))), children ? /* @__PURE__ */ React.createElement("div", { className: `ms-sheet-body ${footer ? "" : "no-foot"}`, "data-testid": "sheet-body" }, children) : null, footer && /* @__PURE__ */ React.createElement("div", { className: "ms-sheet-foot" }, footer)));
@@ -1070,7 +1086,7 @@ ${body}`;
       }
     };
     const leerTicketsIA = async (fotos) => {
-      if (!(key || claudeKey || openaiKey)) return;
+      if (!(key || claudeKey || openaiKey || orqOn)) return;
       for (const f of fotos) {
         const text = await callAI(TICKET_PROMPT, { mime: f.mime, data: f.data }, true);
         setLoading(false);
@@ -1252,9 +1268,11 @@ ${body}`;
         gemini: { has: !!key, vision: true, fn: callGemini },
         claude: { has: !!claudeKey, vision: true, fn: callClaude },
         openai: { has: !!openaiKey, vision: true, fn: callOpenAI },
-        deepseek: { has: !!dsKey, vision: false, fn: callDeepSeek }
+        deepseek: { has: !!dsKey, vision: false, fn: callDeepSeek },
+        // v33: sin llave (o si todas fallan), con la orquesta conectada pide al servicio IA del mini
+        orquesta: { has: orqOn, vision: true, fn: (t, img, j) => pedirIA({ prompt: t, image: img, json: j }) }
       };
-      const order = imageData ? ["gemini", "claude", "openai"] : wantJson ? ["deepseek", "gemini", "openai", "claude"] : ["claude", "openai", "gemini", "deepseek"];
+      const order = imageData ? ["gemini", "claude", "openai", "orquesta"] : wantJson ? ["deepseek", "gemini", "openai", "claude", "orquesta"] : ["claude", "openai", "gemini", "deepseek", "orquesta"];
       const errors = [];
       for (const name2 of order) {
         const p = providers[name2];
@@ -1271,7 +1289,7 @@ ${body}`;
       }
       setLoading(false);
       if (errors.length === 0) {
-        setResult(imageData ? "⚠️ Para tickets necesitas API key de Gemini, Claude u OpenAI." : "⚠️ Configura al menos una API Key en Ajustes.");
+        setResult(imageData ? "⚠️ Para tickets conecta la orquesta en Ajustes o pon una API key de Gemini, Claude u OpenAI." : "⚠️ Conecta la orquesta en Ajustes o pon al menos una API Key.");
       } else {
         setResult("Todos los providers fallaron · " + errors.join(" | "));
       }

@@ -113,3 +113,19 @@ export const probarConexion = async ({ llave = '', f = globalThis.fetch } = {}) 
 
 // Imagen → JPEG chico (lado largo ≤ 1280) en base64 sin prefijo. `loadImg`/`draw` se inyectan en pruebas.
 export const shrinkDims = (w, h, max = 1280) => { const k = Math.min(1, max / Math.max(w, h)); return [Math.round(w * k), Math.round(h * k)]; };
+
+// IA por la orquesta (v33). Sin API Key en Ajustes y con la orquesta conectada, Dictado, Chef y Ticket piden
+// aquí: un servicio del mini, solo dentro del tailnet (servicio/misuper_ia.py). Texto → DeepSeek; foto → Claude.
+export const ORQ_IA = 'https://mac-mini.tail8be012.ts.net/misuper-ia/ia';
+
+// Devuelve el texto de la IA o lanza Error con un mensaje listo para la pantalla.
+export const pedirIA = async ({ prompt, image = null, json = false, f = globalThis.fetch }) => {
+    let res;
+    try {
+        res = await f(ORQ_IA, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, json, image: image ? { mime: image.mime || 'image/jpeg', data: image.data } : null }) });
+    } catch { throw new Error('No llego a la orquesta. Revisa que Tailscale esté encendido en este teléfono.'); }
+    let j = null;
+    try { j = await res.json(); } catch { /* sin cuerpo */ }
+    if (!res.ok || !j || !j.ok) throw new Error((j && j.error) || `La orquesta respondió ${res.status}.`);
+    return String(j.text || '');
+};

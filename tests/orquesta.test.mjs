@@ -198,3 +198,20 @@ test('en 1280 de ancho la hoja se ve completa', async () => {
     assert.ok(r.l >= 0 && r.r <= r.w && r.sw <= r.w, JSON.stringify(r));
     await page.close();
 });
+
+// v33: IA por la orquesta cuando no hay API Key
+test('pedirIA manda prompt, json e imagen al servicio del mini y devuelve el texto', async () => {
+    const { pedirIA, ORQ_IA } = await import('../src/orquesta.js');
+    let vio;
+    const f = async (url, opt) => { vio = { url, body: JSON.parse(opt.body) }; return { ok: true, status: 200, json: async () => ({ ok: true, text: '{"items":[]}' }) }; };
+    const t = await pedirIA({ prompt: 'hola', json: true, image: { mime: 'image/png', data: 'AAA' }, f });
+    assert.equal(t, '{"items":[]}');
+    assert.equal(vio.url, ORQ_IA);
+    assert.deepEqual(vio.body, { prompt: 'hola', json: true, image: { mime: 'image/png', data: 'AAA' } });
+});
+
+test('pedirIA sin red o con error lanza un mensaje legible', async () => {
+    const { pedirIA } = await import('../src/orquesta.js');
+    await assert.rejects(pedirIA({ prompt: 'x', f: async () => { throw new TypeError('fetch'); } }), /Tailscale/);
+    await assert.rejects(pedirIA({ prompt: 'x', f: async () => ({ ok: false, status: 502, json: async () => ({ ok: false, error: 'deepseek: caído' }) }) }), /deepseek: caído/);
+});

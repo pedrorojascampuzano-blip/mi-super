@@ -1,6 +1,6 @@
 import { listShareText } from './lib.js';
 import { ttCargar, ttQuitar } from './ticktrack.js';
-import { ORQ_MAX_FOTOS, ORQ_MAX_TEXTO, ESTADO_TXT, canSend, sendMsg, fetchReports, mergeEstados, loadMsgs, saveMsgs, newPending, shrinkDims, probarConexion } from './orquesta.js';
+import { ORQ_MAX_FOTOS, ORQ_MAX_TEXTO, ESTADO_TXT, canSend, sendMsg, fetchReports, mergeEstados, loadMsgs, saveMsgs, newPending, shrinkDims, probarConexion, pedirIA } from './orquesta.js';
 import { TK_MAX_FOTOS, ticketPath, newCompraId, newTicket, addFoto, guardarPend, listarPend, borrarPend, b64ToBlob } from './tickets.js';
 import { appendPurchases, purchaseEntry, computeRendimientos, lastInfo, fmtDay, fmtMonth, fmtMoney, fmtLeft } from './rendimientos.js';
 
@@ -47,7 +47,7 @@ const Icon = ({ name, size = 20, className = "" }) => {
 // Aparece visible en el header con un botón "↻ refrescar" que limpia
 // el cache del SW y recarga, para que Pedro pueda forzar update sin
 // tener que matar la PWA manualmente.
-const APP_VERSION = '32';
+const APP_VERSION = '33';
 
 // Hoja inferior única para todos los modales: cabecera fija, cuerpo con scroll propio y pie fijo.
 // Vive dentro de #root, que sigue al visualViewport, así que el teclado nunca tapa el pie.
@@ -607,9 +607,9 @@ const SuperApp = () => {
             }
         } finally { subiendoRef.current = false; }
     };
-    // Si hay llave de IA, lee los precios del ticket sin bloquear el cierre.
+    // Si hay llave de IA o la orquesta conectada (v33), lee los precios del ticket sin bloquear el cierre.
     const leerTicketsIA = async (fotos) => {
-        if (!(key || claudeKey || openaiKey)) return;
+        if (!(key || claudeKey || openaiKey || orqOn)) return;
         for (const f of fotos) {
             const text = await callAI(TICKET_PROMPT, { mime: f.mime, data: f.data }, true);
             setLoading(false); setResult(null);
@@ -784,14 +784,16 @@ const SuperApp = () => {
             gemini:   { has: !!key,       vision: true,  fn: callGemini   },
             claude:   { has: !!claudeKey, vision: true,  fn: callClaude   },
             openai:   { has: !!openaiKey, vision: true,  fn: callOpenAI   },
-            deepseek: { has: !!dsKey,     vision: false, fn: callDeepSeek }
+            deepseek: { has: !!dsKey,     vision: false, fn: callDeepSeek },
+            // v33: sin llave (o si todas fallan), con la orquesta conectada pide al servicio IA del mini
+            orquesta: { has: orqOn,       vision: true,  fn: (t, img, j) => pedirIA({ prompt: t, image: img, json: j }) }
         };
 
         const order = imageData
-            ? ['gemini', 'claude', 'openai']                          // vision required
+            ? ['gemini', 'claude', 'openai', 'orquesta']                          // vision required
             : (wantJson
-                ? ['deepseek', 'gemini', 'openai', 'claude']         // structured (cheap first)
-                : ['claude', 'openai', 'gemini', 'deepseek']);       // free-form (quality first)
+                ? ['deepseek', 'gemini', 'openai', 'claude', 'orquesta']         // structured (cheap first)
+                : ['claude', 'openai', 'gemini', 'deepseek', 'orquesta']);       // free-form (quality first)
 
         const errors = [];
         for (const name of order) {
@@ -811,8 +813,8 @@ const SuperApp = () => {
         setLoading(false);
         if (errors.length === 0) {
             setResult(imageData
-                ? "⚠️ Para tickets necesitas API key de Gemini, Claude u OpenAI."
-                : "⚠️ Configura al menos una API Key en Ajustes.");
+                ? "⚠️ Para tickets conecta la orquesta en Ajustes o pon una API key de Gemini, Claude u OpenAI."
+                : "⚠️ Conecta la orquesta en Ajustes o pon al menos una API Key.");
         } else {
             setResult("Todos los providers fallaron · " + errors.join(' | '));
         }
