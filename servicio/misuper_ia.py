@@ -109,6 +109,9 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
             self.send_header("Access-Control-Max-Age", "600")
+            # Chrome (Private Network Access): página pública → IP del tailnet
+            if self.headers.get("Access-Control-Request-Private-Network"):
+                self.send_header("Access-Control-Allow-Private-Network", "true")
 
     def _send(self, code, obj):
         data = json.dumps(obj, ensure_ascii=False).encode()
