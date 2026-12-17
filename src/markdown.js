@@ -57,9 +57,9 @@ export const parseMarkdown = (text) => {
             if (!list || list.t !== 'ul') { para = null; list = { t: 'ul', items: [] }; blocks.push(list); }
             list.items.push(parseInline(m[1])); continue;
         }
-        // Línea sola en negritas = título (con o sin comillas alrededor).
+        // Línea sola en negritas = título (con o sin comillas alrededor); si abre el texto, es el principal.
         if (isBoldLine(line) && !para) {
-            close(); blocks.push({ t: 'h', level: 3, c: parseInline(unquote(stripInline(line).replace(/:$/, ''))) }); continue;
+            close(); blocks.push({ t: 'h', level: blocks.length ? 3 : 1, c: parseInline(unquote(stripInline(line).replace(/:$/, ''))) }); continue;
         }
         // Continuación de un elemento de lista sin línea en blanco: se suma al último.
         if (list && raw.match(/^\s{2,}/)) {

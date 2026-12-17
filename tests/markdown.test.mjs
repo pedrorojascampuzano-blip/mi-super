@@ -37,7 +37,9 @@ test('parseMarkdown arma título, lista numerada, viñetas, encabezado y párraf
     assert.equal(b[1].start, 1);
     assert.deepEqual(b[1].items[0][1], { t: 'strong', c: [{ t: 'text', v: 'agua con sal' }] });
     assert.equal(b[3].items.length, 2);
+    assert.equal(b[0].level, 1);
     assert.equal(b[4].level, 3);
+    assert.equal(parseMarkdown('hola\n\n**Nota**')[1].level, 3);
 });
 
 test('parseMarkdown junta líneas de un párrafo y separa por línea en blanco', () => {
