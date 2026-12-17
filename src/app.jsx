@@ -1,10 +1,31 @@
 import { listShareText } from './lib.js';
+import { parseMarkdown, stripInline, cleanTitle, recipeSteps } from './markdown.js';
 import { ttCargar, ttQuitar } from './ticktrack.js';
 import { ORQ_MAX_FOTOS, ORQ_MAX_TEXTO, ESTADO_TXT, canSend, sendMsg, fetchReports, mergeEstados, loadMsgs, saveMsgs, newPending, shrinkDims, probarConexion, pedirIA } from './orquesta.js';
 import { TK_MAX_FOTOS, ticketPath, newCompraId, newTicket, addFoto, guardarPend, listarPend, borrarPend, b64ToBlob } from './tickets.js';
 import { appendPurchases, purchaseEntry, computeRendimientos, lastInfo, fmtDay, fmtMonth, fmtMoney, fmtLeft } from './rendimientos.js';
 
 const { useState, useEffect, useRef } = React;
+
+// Pinta markdown básico del modelo como elementos React (nunca HTML crudo).
+const MdInline = ({ nodes }) => nodes.map((n, i) => {
+    if (n.t === 'strong') return <strong key={i}><MdInline nodes={n.c}/></strong>;
+    if (n.t === 'em') return <em key={i}><MdInline nodes={n.c}/></em>;
+    if (n.t === 'code') return <code key={i}>{n.v}</code>;
+    if (n.t === 'br') return <br key={i}/>;
+    return <React.Fragment key={i}>{n.v}</React.Fragment>;
+});
+const Markdown = ({ text, className = 'ms-prose ms-md', testid }) => (
+    <div className={className} data-testid={testid}>
+        {parseMarkdown(text).map((b, i) => {
+            if (b.t === 'h') { const H = 'h' + (b.level + 2); return <H key={i} className="ms-md-h"><MdInline nodes={b.c}/></H>; }
+            if (b.t === 'hr') return <hr key={i}/>;
+            if (b.t === 'ol') return <ol key={i} start={b.start}>{b.items.map((it, j) => <li key={j}><MdInline nodes={it}/></li>)}</ol>;
+            if (b.t === 'ul') return <ul key={i}>{b.items.map((it, j) => <li key={j}><MdInline nodes={it}/></li>)}</ul>;
+            return <p key={i}>{b.lines.map((l, j) => <React.Fragment key={j}>{j > 0 && <br/>}<MdInline nodes={l}/></React.Fragment>)}</p>;
+        })}
+    </div>
+);
 
 const Icon = ({ name, size = 20, className = "" }) => {
     const i = {
@@ -47,7 +68,7 @@ const Icon = ({ name, size = 20, className = "" }) => {
 // Aparece visible en el header con un botón "↻ refrescar" que limpia
 // el cache del SW y recarga, para que Pedro pueda forzar update sin
 // tener que matar la PWA manualmente.
-const APP_VERSION = '33';
+const APP_VERSION = '34';
 
 // Hoja inferior única para todos los modales: cabecera fija, cuerpo con scroll propio y pie fijo.
 // Vive dentro de #root, que sigue al visualViewport, así que el teclado nunca tapa el pie.
@@ -900,10 +921,11 @@ const SuperApp = () => {
         if (raw) {
             setResult(raw);
             const lines = raw.split('\n').map(l => l.trim()).filter(Boolean);
-            const title = lines[0]?.replace(/^#+\s*/, '') || 'Receta Chef AI';
-            const steps = parseRecipeSteps(lines.slice(1).join('\n'));
+            const title = cleanTitle(lines[0]) || 'Receta Chef AI';
+            const numbered = recipeSteps(raw);
+            const steps = numbered.length >= 2 ? numbered : parseRecipeSteps(lines.slice(1).map(stripInline).join('\n'));
             if (steps.length >= 2) {
-                setResult(raw + '\n\n[Toca "Ver paso a paso" para cocinar]');
+                setResult(raw + '\n\n*Toca «Ver paso a paso» para cocinar.*');
                 window.__lastChefRecipe = { title, steps };
             }
         }
@@ -2117,7 +2139,7 @@ Reglas:
                                             <li key={m.id || m.local || i} className="orq-item" data-estado={m.estado}>
                                                 <p className="orq-q">{m.texto || '(solo foto)'}</p>
                                                 <p className="ms-meta"><span className="orq-st">{ESTADO_TXT[m.estado] || m.estado}</span> · {new Date(m.at).toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</p>
-                                                {m.estado === 'atendido' && <p className="orq-a" data-testid="orq-reply">{m.respuesta || 'La orquesta lo cerró. Abre Faro para ver el detalle.'}</p>}
+                                                {m.estado === 'atendido' && <Markdown className="orq-a ms-md" testid="orq-reply" text={m.respuesta || 'La orquesta lo cerró. Abre Faro para ver el detalle.'}/>}
                                                 {m.estado === 'pendiente' && (
                                                     <div className="flex gap-5">
                                                         <button type="button" onClick={() => orqReintentar(m)} disabled={orqBusy} className="ms-link-strong" style={{paddingLeft:0}}>Reintentar</button>
@@ -2217,7 +2239,7 @@ Reglas:
                                 {loading && <p style={{color:'var(--ink-2)'}} className="animate-pulse">Pensando…</p>}
                                 {!loading && result && (
                                     <div>
-                                        <div className="ms-prose">{result}</div>
+                                        <Markdown text={result} testid="ai-result"/>
                                         <div className="flex gap-5 mt-3">
                                             {modal === 'chef' && window.__lastChefRecipe && (
                                                 <button onClick={()=>{ openRecipeWizard(window.__lastChefRecipe.title, window.__lastChefRecipe.steps); setModal(null); }} className="ms-link-strong" style={{paddingLeft:0}}>Ver paso a paso</button>

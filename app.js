@@ -14,6 +14,92 @@
 ${body}`;
   };
 
+  // src/markdown.js
+  var quoteRe = /^["'“”«»‘’]+|["'“”«»‘’]+$/g;
+  var unquote = (s) => s.trim().replace(quoteRe, "").trim();
+  var parseInline = (text) => {
+    const out = [];
+    const re = /(\*\*|__)(?=\S)([\s\S]*?\S)\1|(\*|_)(?=\S)([^*_\n]*?\S)\3(?![\p{L}\p{N}])|`([^`\n]+)`/gu;
+    let last = 0, m;
+    while (m = re.exec(text)) {
+      if (m[3] === "_" && m.index > 0 && /[\p{L}\p{N}]/u.test(text[m.index - 1])) continue;
+      if (m.index > last) out.push({ t: "text", v: text.slice(last, m.index) });
+      if (m[1]) out.push({ t: "strong", c: parseInline(m[2]) });
+      else if (m[3]) out.push({ t: "em", c: parseInline(m[4]) });
+      else out.push({ t: "code", v: m[5] });
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) out.push({ t: "text", v: text.slice(last) });
+    return out.map((n) => n.t === "text" ? { ...n, v: n.v.replace(/\*\*|__/g, "") } : n).filter((n) => n.t !== "text" || n.v);
+  };
+  var inlineText = (nodes) => nodes.map((n) => n.c ? inlineText(n.c) : n.t === "br" ? " " : n.v).join("");
+  var stripInline = (text) => inlineText(parseInline(String(text || "")));
+  var recipeSteps = (text) => parseMarkdown(text).filter((b) => b.t === "ol").flatMap((b) => b.items.map(inlineText)).map((s) => s.trim()).filter(Boolean);
+  var cleanTitle = (text) => unquote(stripInline(String(text || "").replace(/^\s*#+\s*/, "")));
+  var isBoldLine = (s) => /^(\*\*|__)[\s\S]+\1:?$/.test(s);
+  var parseMarkdown = (text) => {
+    const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+    const blocks = [];
+    let para = null, list = null;
+    const close = () => {
+      para = null;
+      list = null;
+    };
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) {
+        close();
+        continue;
+      }
+      let m;
+      if (/^([-*_])\1{2,}$/.test(line.replace(/\s/g, ""))) {
+        close();
+        blocks.push({ t: "hr" });
+        continue;
+      }
+      if (m = line.match(/^(#{1,6})\s+(.+?)\s*#*$/)) {
+        close();
+        blocks.push({ t: "h", level: Math.min(m[1].length, 3), c: parseInline(unquote(m[2])) });
+        continue;
+      }
+      if (m = line.match(/^(\d{1,3})[.)]\s+(.*)$/)) {
+        if (!list || list.t !== "ol") {
+          para = null;
+          list = { t: "ol", start: Number(m[1]), items: [] };
+          blocks.push(list);
+        }
+        list.items.push(parseInline(m[2]));
+        continue;
+      }
+      if (m = line.match(/^[-*•+]\s+(.*)$/)) {
+        if (!list || list.t !== "ul") {
+          para = null;
+          list = { t: "ul", items: [] };
+          blocks.push(list);
+        }
+        list.items.push(parseInline(m[1]));
+        continue;
+      }
+      if (isBoldLine(line) && !para) {
+        close();
+        blocks.push({ t: "h", level: 3, c: parseInline(unquote(stripInline(line).replace(/:$/, ""))) });
+        continue;
+      }
+      if (list && raw.match(/^\s{2,}/)) {
+        const items = list.items;
+        items[items.length - 1] = [...items[items.length - 1], { t: "br" }, ...parseInline(line)];
+        continue;
+      }
+      list = null;
+      if (!para) {
+        para = { t: "p", lines: [] };
+        blocks.push(para);
+      }
+      para.lines.push(parseInline(line));
+    }
+    return blocks;
+  };
+
   // src/ticktrack.js
   var TT_BASE = "https://anvil.tail8be012.ts.net/ticktack";
   var TT_PROYECTO = "misuper";
@@ -369,6 +455,23 @@ ${body}`;
 
   // src/app.jsx
   var { useState, useEffect, useRef } = React;
+  var MdInline = ({ nodes }) => nodes.map((n, i) => {
+    if (n.t === "strong") return /* @__PURE__ */ React.createElement("strong", { key: i }, /* @__PURE__ */ React.createElement(MdInline, { nodes: n.c }));
+    if (n.t === "em") return /* @__PURE__ */ React.createElement("em", { key: i }, /* @__PURE__ */ React.createElement(MdInline, { nodes: n.c }));
+    if (n.t === "code") return /* @__PURE__ */ React.createElement("code", { key: i }, n.v);
+    if (n.t === "br") return /* @__PURE__ */ React.createElement("br", { key: i });
+    return /* @__PURE__ */ React.createElement(React.Fragment, { key: i }, n.v);
+  });
+  var Markdown = ({ text, className = "ms-prose ms-md", testid }) => /* @__PURE__ */ React.createElement("div", { className, "data-testid": testid }, parseMarkdown(text).map((b, i) => {
+    if (b.t === "h") {
+      const H = "h" + (b.level + 2);
+      return /* @__PURE__ */ React.createElement(H, { key: i, className: "ms-md-h" }, /* @__PURE__ */ React.createElement(MdInline, { nodes: b.c }));
+    }
+    if (b.t === "hr") return /* @__PURE__ */ React.createElement("hr", { key: i });
+    if (b.t === "ol") return /* @__PURE__ */ React.createElement("ol", { key: i, start: b.start }, b.items.map((it, j) => /* @__PURE__ */ React.createElement("li", { key: j }, /* @__PURE__ */ React.createElement(MdInline, { nodes: it }))));
+    if (b.t === "ul") return /* @__PURE__ */ React.createElement("ul", { key: i }, b.items.map((it, j) => /* @__PURE__ */ React.createElement("li", { key: j }, /* @__PURE__ */ React.createElement(MdInline, { nodes: it }))));
+    return /* @__PURE__ */ React.createElement("p", { key: i }, b.lines.map((l, j) => /* @__PURE__ */ React.createElement(React.Fragment, { key: j }, j > 0 && /* @__PURE__ */ React.createElement("br", null), /* @__PURE__ */ React.createElement(MdInline, { nodes: l }))));
+  }));
   var Icon = ({ name, size = 20, className = "" }) => {
     const i = {
       Plus: /* @__PURE__ */ React.createElement("path", { d: "M12 5v14M5 12h14" }),
@@ -405,7 +508,7 @@ ${body}`;
     };
     return /* @__PURE__ */ React.createElement("svg", { className, width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.75", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, i[name]);
   };
-  var APP_VERSION = "33";
+  var APP_VERSION = "34";
   var Sheet = ({ title, onClose, footer, children, z = 50, testid, noX = false }) => /* @__PURE__ */ React.createElement("div", { className: "ms-overlay", style: { zIndex: z }, onClick: (e) => {
     if (e.target === e.currentTarget && onClose) onClose();
   } }, /* @__PURE__ */ React.createElement("div", { className: "ms-sheet", role: "dialog", "aria-modal": "true", "aria-label": typeof title === "string" ? title : void 0, "data-testid": testid }, (title || onClose) && /* @__PURE__ */ React.createElement("div", { className: "ms-sheet-head" }, /* @__PURE__ */ React.createElement("h2", { className: "serif ms-sheet-title min-w-0" }, title), onClose && !noX && /* @__PURE__ */ React.createElement("button", { onClick: onClose, "aria-label": "Cerrar", className: "ms-icon-btn", style: { color: "var(--ink-2)" } }, /* @__PURE__ */ React.createElement(Icon, { name: "X", size: 22 }))), children ? /* @__PURE__ */ React.createElement("div", { className: `ms-sheet-body ${footer ? "" : "no-foot"}`, "data-testid": "sheet-body" }, children) : null, footer && /* @__PURE__ */ React.createElement("div", { className: "ms-sheet-foot" }, footer)));
@@ -1391,10 +1494,11 @@ ${body}`;
       if (raw) {
         setResult(raw);
         const lines = raw.split("\n").map((l) => l.trim()).filter(Boolean);
-        const title = lines[0]?.replace(/^#+\s*/, "") || "Receta Chef AI";
-        const steps = parseRecipeSteps(lines.slice(1).join("\n"));
+        const title = cleanTitle(lines[0]) || "Receta Chef AI";
+        const numbered = recipeSteps(raw);
+        const steps = numbered.length >= 2 ? numbered : parseRecipeSteps(lines.slice(1).map(stripInline).join("\n"));
         if (steps.length >= 2) {
-          setResult(raw + '\n\n[Toca "Ver paso a paso" para cocinar]');
+          setResult(raw + "\n\n*Toca «Ver paso a paso» para cocinar.*");
           window.__lastChefRecipe = { title, steps };
         }
       }
@@ -2313,7 +2417,7 @@ Reglas:
       modal === "orquesta" && /* @__PURE__ */ React.createElement("div", { className: "space-y-4", "data-testid": "orq-body" }, /* @__PURE__ */ React.createElement("label", { className: "ms-field" }, /* @__PURE__ */ React.createElement("span", { className: "ms-label" }, "Cuéntale qué necesitas, qué falla o qué quieres cambiar."), /* @__PURE__ */ React.createElement("textarea", { value: orqTexto, onChange: (e) => setOrqTexto(e.target.value.slice(0, ORQ_MAX_TEXTO)), className: "ms-input", rows: "4", "data-testid": "orq-text", placeholder: "Por ejemplo: el botón de compartir no funciona." })), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 gap-2" }, /* @__PURE__ */ React.createElement("button", { type: "button", onClick: orqHablar, className: `ms-btn ms-btn-secondary ${orqListening ? "mic-active" : ""}` }, orqListening ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Icon, { name: "Stop", size: 18 }), " Parar") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Icon, { name: "Mic", size: 18 }), " Hablar")), /* @__PURE__ */ React.createElement("label", { className: `ms-btn ms-btn-secondary cursor-pointer ${orqShots.length >= ORQ_MAX_FOTOS ? "opacity-50" : ""}` }, /* @__PURE__ */ React.createElement(Icon, { name: "Camera", size: 18 }), " Foto", /* @__PURE__ */ React.createElement("input", { type: "file", accept: "image/*", multiple: true, className: "hidden", "data-testid": "orq-file", disabled: orqShots.length >= ORQ_MAX_FOTOS, onChange: (e) => {
         if (e.target.files?.length) orqFotos(e.target.files);
         e.target.value = "";
-      } }))), orqShots.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-3 gap-2" }, orqShots.map((sh, i) => /* @__PURE__ */ React.createElement("figure", { key: i, className: "relative" }, /* @__PURE__ */ React.createElement("img", { src: `data:${sh.mime};base64,${sh.data}`, alt: `Foto ${i + 1}`, className: "w-full aspect-square object-cover", style: { borderRadius: 6, background: "var(--paper-2)" } }), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setOrqShots((prev) => prev.filter((_, k) => k !== i)), "aria-label": "Quitar foto", className: "absolute top-0 right-0 ms-icon-btn", style: { width: 36, height: 36, color: "#fff", filter: "drop-shadow(0 0 2px rgba(0,0,0,.7))" } }, /* @__PURE__ */ React.createElement(Icon, { name: "X", size: 18 }))))), orqMsg && /* @__PURE__ */ React.createElement("p", { className: "ms-hint", role: "status", "data-testid": "orq-status", style: { color: "var(--ink)" } }, orqMsg), /* @__PURE__ */ React.createElement("section", { className: "ms-section" }, /* @__PURE__ */ React.createElement("p", { className: "ms-h" }, "Lo que has mandado · ", orqMsgs.length), orqMsgs.length === 0 && /* @__PURE__ */ React.createElement("p", { className: "ms-hint" }, "Todavía nada. Aquí verás la respuesta."), /* @__PURE__ */ React.createElement("ul", { className: "space-y-3", "data-testid": "orq-list" }, orqMsgs.map((m, i) => /* @__PURE__ */ React.createElement("li", { key: m.id || m.local || i, className: "orq-item", "data-estado": m.estado }, /* @__PURE__ */ React.createElement("p", { className: "orq-q" }, m.texto || "(solo foto)"), /* @__PURE__ */ React.createElement("p", { className: "ms-meta" }, /* @__PURE__ */ React.createElement("span", { className: "orq-st" }, ESTADO_TXT[m.estado] || m.estado), " · ", new Date(m.at).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })), m.estado === "atendido" && /* @__PURE__ */ React.createElement("p", { className: "orq-a", "data-testid": "orq-reply" }, m.respuesta || "La orquesta lo cerró. Abre Faro para ver el detalle."), m.estado === "pendiente" && /* @__PURE__ */ React.createElement("div", { className: "flex gap-5" }, /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => orqReintentar(m), disabled: orqBusy, className: "ms-link-strong", style: { paddingLeft: 0 } }, "Reintentar"), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => orqQuitar(m), className: "ms-link" }, "Quitar"))))))),
+      } }))), orqShots.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-3 gap-2" }, orqShots.map((sh, i) => /* @__PURE__ */ React.createElement("figure", { key: i, className: "relative" }, /* @__PURE__ */ React.createElement("img", { src: `data:${sh.mime};base64,${sh.data}`, alt: `Foto ${i + 1}`, className: "w-full aspect-square object-cover", style: { borderRadius: 6, background: "var(--paper-2)" } }), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => setOrqShots((prev) => prev.filter((_, k) => k !== i)), "aria-label": "Quitar foto", className: "absolute top-0 right-0 ms-icon-btn", style: { width: 36, height: 36, color: "#fff", filter: "drop-shadow(0 0 2px rgba(0,0,0,.7))" } }, /* @__PURE__ */ React.createElement(Icon, { name: "X", size: 18 }))))), orqMsg && /* @__PURE__ */ React.createElement("p", { className: "ms-hint", role: "status", "data-testid": "orq-status", style: { color: "var(--ink)" } }, orqMsg), /* @__PURE__ */ React.createElement("section", { className: "ms-section" }, /* @__PURE__ */ React.createElement("p", { className: "ms-h" }, "Lo que has mandado · ", orqMsgs.length), orqMsgs.length === 0 && /* @__PURE__ */ React.createElement("p", { className: "ms-hint" }, "Todavía nada. Aquí verás la respuesta."), /* @__PURE__ */ React.createElement("ul", { className: "space-y-3", "data-testid": "orq-list" }, orqMsgs.map((m, i) => /* @__PURE__ */ React.createElement("li", { key: m.id || m.local || i, className: "orq-item", "data-estado": m.estado }, /* @__PURE__ */ React.createElement("p", { className: "orq-q" }, m.texto || "(solo foto)"), /* @__PURE__ */ React.createElement("p", { className: "ms-meta" }, /* @__PURE__ */ React.createElement("span", { className: "orq-st" }, ESTADO_TXT[m.estado] || m.estado), " · ", new Date(m.at).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })), m.estado === "atendido" && /* @__PURE__ */ React.createElement(Markdown, { className: "orq-a ms-md", testid: "orq-reply", text: m.respuesta || "La orquesta lo cerró. Abre Faro para ver el detalle." }), m.estado === "pendiente" && /* @__PURE__ */ React.createElement("div", { className: "flex gap-5" }, /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => orqReintentar(m), disabled: orqBusy, className: "ms-link-strong", style: { paddingLeft: 0 } }, "Reintentar"), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => orqQuitar(m), className: "ms-link" }, "Quitar"))))))),
       modal === "settings" && /* @__PURE__ */ React.createElement("div", { className: "space-y-4" }, cloudConfigured && cloudMode && /* @__PURE__ */ React.createElement("section", null, /* @__PURE__ */ React.createElement("p", { className: "ms-h" }, "Grupo"), /* @__PURE__ */ React.createElement("p", { style: { fontSize: 16 } }, groupName, " · ", /* @__PURE__ */ React.createElement("span", { style: { color: "var(--ink-3)" } }, members.length || 1, " ", members.length === 1 ? "miembro" : "miembros")), /* @__PURE__ */ React.createElement("p", { className: "ms-hint" }, "Código ", /* @__PURE__ */ React.createElement("strong", { style: { color: "var(--ink)", letterSpacing: ".08em" } }, groupCode)), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 gap-2 mt-3" }, /* @__PURE__ */ React.createElement("button", { onClick: async () => {
         const text = `Únete a "${groupName}" en Mi Súper con el código ${groupCode}
 ${location.origin}${location.pathname}`;
@@ -2366,7 +2470,7 @@ ${location.origin}${location.pathname}`;
         setOrqLlave(e.target.value.trim());
         setOrqPrueba(null);
       }, className: "ms-input", style: { fontSize: 14 }, placeholder: "Sin llave el mensaje igual llega", autoCapitalize: "off", autoCorrect: "off", spellCheck: "false", "data-testid": "orq-key" }), /* @__PURE__ */ React.createElement("span", { className: "ms-hint", style: { display: "block" } }, "Con la llave, cada mensaje queda ligado a la fila de Mi Súper en Faro. Se guarda solo en este teléfono.")), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: orqProbar, disabled: orqPrueba === "probando", className: "ms-btn ms-btn-secondary", "data-testid": "orq-test" }, orqPrueba === "probando" ? "Probando…" : "Probar conexión"), orqPrueba && orqPrueba !== "probando" && /* @__PURE__ */ React.createElement("p", { className: "ms-hint", role: "status", "data-testid": "orq-test-status", style: { color: orqPrueba.ok ? "var(--ink)" : void 0 } }, orqPrueba.txt)))),
-      (modal === "dictate" || modal === "chef" || modal === "ticket") && /* @__PURE__ */ React.createElement("div", { className: "space-y-4" }, modal === "dictate" && /* @__PURE__ */ React.createElement("label", { className: "ms-field" }, /* @__PURE__ */ React.createElement("span", { className: "ms-label" }, "Dicta o escribe, por ejemplo: “compré leche, falta huevo”."), /* @__PURE__ */ React.createElement("textarea", { value: prompt, onChange: (e) => setPrompt(e.target.value), className: "ms-input", rows: "3" })), loading && /* @__PURE__ */ React.createElement("p", { style: { color: "var(--ink-2)" }, className: "animate-pulse" }, "Pensando…"), !loading && result && /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "ms-prose" }, result), /* @__PURE__ */ React.createElement("div", { className: "flex gap-5 mt-3" }, modal === "chef" && window.__lastChefRecipe && /* @__PURE__ */ React.createElement("button", { onClick: () => {
+      (modal === "dictate" || modal === "chef" || modal === "ticket") && /* @__PURE__ */ React.createElement("div", { className: "space-y-4" }, modal === "dictate" && /* @__PURE__ */ React.createElement("label", { className: "ms-field" }, /* @__PURE__ */ React.createElement("span", { className: "ms-label" }, "Dicta o escribe, por ejemplo: “compré leche, falta huevo”."), /* @__PURE__ */ React.createElement("textarea", { value: prompt, onChange: (e) => setPrompt(e.target.value), className: "ms-input", rows: "3" })), loading && /* @__PURE__ */ React.createElement("p", { style: { color: "var(--ink-2)" }, className: "animate-pulse" }, "Pensando…"), !loading && result && /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement(Markdown, { text: result, testid: "ai-result" }), /* @__PURE__ */ React.createElement("div", { className: "flex gap-5 mt-3" }, modal === "chef" && window.__lastChefRecipe && /* @__PURE__ */ React.createElement("button", { onClick: () => {
         openRecipeWizard(window.__lastChefRecipe.title, window.__lastChefRecipe.steps);
         setModal(null);
       }, className: "ms-link-strong", style: { paddingLeft: 0 } }, "Ver paso a paso"), /* @__PURE__ */ React.createElement("button", { onClick: () => {

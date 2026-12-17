@@ -112,6 +112,22 @@
         .ms-section { border-top: 1px solid var(--rule); padding-top: 16px; margin-top: 16px; }
         .ms-h { font-size: 13px; color: var(--ink-2); font-variant: small-caps; text-transform: lowercase; letter-spacing: .02em; margin-bottom: 8px; }
         .ms-prose { font-size: 16px; line-height: 1.55; white-space: pre-wrap; }
+        .ms-md { white-space: normal; overflow-wrap: anywhere; }
+        .ms-md > * + * { margin-top: .7em; }
+        .ms-md .ms-md-h { font-weight: 700; letter-spacing: -.01em; line-height: 1.3; color: var(--ink); }
+        .ms-md h3.ms-md-h { font-size: 21px; }
+        .ms-md h4.ms-md-h { font-size: 19px; }
+        .ms-md h5.ms-md-h { font-size: 17px; }
+        .ms-md * + .ms-md-h { margin-top: 1.1em; }
+        .ms-md ol, .ms-md ul { padding-left: 1.5em; }
+        .ms-md ol { list-style: decimal; }
+        .ms-md ul { list-style: disc; }
+        .ms-md li + li { margin-top: .4em; }
+        .ms-md li::marker { color: var(--ink-3); }
+        .ms-md strong { font-weight: 600; }
+        .ms-md code { font-family: ui-monospace, Menlo, monospace; font-size: .9em; background: var(--paper-2); padding: 0 .25em; border-radius: 4px; }
+        .ms-md hr { border: 0; border-top: 1px solid var(--rule); }
+        .orq-a.ms-md p, .orq-a.ms-md li { font-size: 15px; }
 
         .mic-active { animation: pulse 1.5s infinite; background: var(--danger) !important; color: #fff !important; border-color: var(--danger) !important; }
         .ms-badge { margin-left: auto; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--accent); color: #fff; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
@@ -201,7 +217,7 @@
         })();
     </script>
 
-    <script src="app.js?v=33"></script>
+    <script src="app.js?v=34"></script>
 
     <script>
         if ('serviceWorker' in navigator) {
